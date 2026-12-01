@@ -2,7 +2,7 @@
 import crypto from 'node:crypto';
 import { promisify } from 'node:util';
 
-import { ADMIN_EMAIL, ADMIN_NAME, ADMIN_SESSION_SECRET } from '../config.js';
+import { ADMIN_SESSION_SECRET } from '../config.js';
 
 import {
   UserModel,
@@ -47,29 +47,6 @@ async function verifyRecoveryAnswer(answer, recoveryQuestion) {
 function findMemoryUser(email) {
   return memoryUsers.find(user => user.email.toLowerCase() === email);
 }
-
-export const getAuthDemoUsers = (_req, res) => {
-  res.json({
-    demoAccounts: [
-      {
-        name: 'Sudipto Bordhon',
-        email: 'sudipto@mindcare.app',
-        password: 'mindcare123',
-        role: 'user',
-        badge: 'Regular User (14-Day History)',
-        ageBand: 'adult'
-      },
-      {
-        name: ADMIN_NAME,
-        email: ADMIN_EMAIL,
-        role: 'super_admin',
-        badge: 'System Administrator',
-        ageBand: 'adult'
-      }
-    ]
-  });
-};
-
 
 export const postAuthRegister = async (req, res) => {
   try {
@@ -376,7 +353,7 @@ export const postAuthLogin = async (req, res) => {
 
     if (!matchedUser) {
       return res.status(401).json({
-        error: 'Invalid email or password. Please try again or use the demo login credentials.'
+        error: 'Invalid email or password. Please check your credentials and try again.'
       });
     }
 

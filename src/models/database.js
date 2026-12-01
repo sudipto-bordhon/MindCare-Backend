@@ -528,19 +528,6 @@ export async function loadSiteTheme() {
 
 export const memoryUsers = [
   {
-    id: 'user_sudipto',
-    name: 'Sudipto Bordhon',
-    email: 'sudipto@mindcare.app',
-    password: 'mindcare123',
-    phone: '+880 1712 345678',
-    ageBand: 'adult',
-    preferredLanguage: 'bn',
-    theme: 'light',
-    role: 'user',
-    streakDays: 0,
-    createdAt: '2026-10-15'
-  },
-  {
     id: 'user_system_admin',
     name: ADMIN_NAME,
     email: ADMIN_EMAIL,
