@@ -2,18 +2,15 @@
 import mongoose from 'mongoose';
 import { INITIAL_CRISIS_HELPLINES } from '../../crisisHelplines.js';
 import { ADMIN_EMAIL, ADMIN_NAME, ADMIN_PASSWORD } from '../config.js';
+import { hashPassword } from '../utils/passwordHash.js';
 
-// =====================================================
 // MongoDB Configuration
-// =====================================================
 
 const MONGODB_URI = process.env.MONGODB_URI || '';
 
 export let isMongoConnected = false;
-// =====================================================
-// MongoDB Connection - Vercel Optimized
-// =====================================================
 
+// MongoDB Connection - Vercel Optimized
 
 export async function connectDB() {
   if (!MONGODB_URI) {
@@ -73,19 +70,32 @@ function getModel(name, schema) {
   return existing || mongoose.model(name, schema);
 }
 
-// =====================================================
 // User Model
-// =====================================================
 
 const userSchema = new mongoose.Schema({
   id: { type: String, required: true, unique: true },
   name: { type: String, required: true },
   email: { type: String, required: true, unique: true },
   password: { type: String, required: true },
+  recoveryQuestions: {
+    type: [{
+      question: { type: String, required: true },
+      answerSalt: { type: String, required: true },
+      answerHash: { type: String, required: true }
+    }],
+    default: []
+  },
   phone: { type: String },
   ageBand: { type: String, default: 'adult' },
   preferredLanguage: { type: String, default: 'bn' },
   theme: { type: String, default: 'light' },
+  settingsUpdatedAt: { type: String, default: '' },
+  consent: {
+    aiMemoryConsent: { type: Boolean, default: false },
+    analyticsConsent: { type: Boolean, default: false },
+    lastUpdated: { type: String, default: '' }
+  },
+  moodOptions: { type: [String], default: [] },
   role: { type: String, default: 'user' },
   streakDays: { type: Number, default: 1 },
   createdAt: {
@@ -96,9 +106,124 @@ const userSchema = new mongoose.Schema({
 
 export const UserModel = getModel('User', userSchema);
 
-// =====================================================
+const chatMessageSchema = new mongoose.Schema({
+  id: { type: String, required: true },
+  role: { type: String, enum: ['user', 'assistant', 'system'], required: true },
+  content: { type: String, required: true, maxlength: 12000 },
+  timestamp: { type: String, required: true },
+  isCrisis: { type: Boolean },
+  source: { type: String }
+}, { _id: false });
+
+const chatSessionSchema = new mongoose.Schema({
+  id: { type: String, required: true },
+  userId: { type: String, required: true, index: true },
+  title: { type: String, required: true, maxlength: 120 },
+  updatedAt: { type: Number, required: true },
+  messages: { type: [chatMessageSchema], default: [] }
+});
+chatSessionSchema.index({ userId: 1, id: 1 }, { unique: true });
+chatSessionSchema.index({ userId: 1, updatedAt: -1, id: 1 });
+
+export const ChatSessionModel = getModel('ChatSession', chatSessionSchema);
+
+const adminContentConfigSchema = new mongoose.Schema({
+  id: { type: String, required: true, unique: true },
+  knowledgeCards: { type: [mongoose.Schema.Types.Mixed], default: [] },
+  activities: { type: [mongoose.Schema.Types.Mixed], default: [] },
+  screeningInstruments: { type: [mongoose.Schema.Types.Mixed], default: [] },
+  safetyPrompt: { type: String, default: '' },
+  contentInitialized: { type: Boolean, default: false },
+  updatedAt: { type: Date, default: Date.now }
+});
+
+export const AdminContentConfigModel = getModel('AdminContentConfig', adminContentConfigSchema);
+
+const adminAuditEventSchema = new mongoose.Schema({
+  id: { type: String, required: true, unique: true },
+  actorId: { type: String, required: true },
+  actorRole: { type: String, required: true },
+  action: { type: String, required: true },
+  resourceType: { type: String, required: true },
+  targetId: { type: String, default: '' },
+  timestamp: { type: Date, required: true, default: Date.now }
+});
+adminAuditEventSchema.index({ timestamp: -1 });
+
+export const AdminAuditEventModel = getModel('AdminAuditEvent', adminAuditEventSchema);
+
+const checkInSchema = new mongoose.Schema({
+  id: { type: String, required: true, unique: true },
+  userId: { type: String, required: true, index: true },
+  date: { type: String, required: true },
+  mood: { type: Number, required: true },
+  moodLabel: { type: String, required: true },
+  sleepHours: { type: Number, required: true },
+  sleepQuality: { type: String, required: true },
+  stressLevel: { type: Number, required: true },
+  energyLevel: { type: Number, required: true },
+  focusLevel: { type: Number, required: true },
+  tags: { type: [String], default: [] },
+  optionalNote: { type: String },
+  createdAt: { type: Date, required: true },
+  updatedAt: { type: Date, required: true }
+});
+checkInSchema.index({ userId: 1, date: 1 }, { unique: true });
+
+export const CheckInModel = getModel('CheckIn', checkInSchema);
+
+const screeningAttemptSchema = new mongoose.Schema({
+  id: { type: String, required: true, unique: true },
+  userId: { type: String, required: true, index: true },
+  instrumentId: { type: String, required: true },
+  instrumentTitle: { type: String, required: true },
+  date: { type: String, required: true },
+  answers: { type: mongoose.Schema.Types.Mixed, required: true },
+  totalScore: { type: Number, required: true },
+  maxScore: { type: Number, required: true },
+  band: { type: String, required: true },
+  bandColor: { type: String, required: true },
+  recommendation: { type: String, required: true },
+  flaggedSafetyQuestion: { type: Boolean, default: false },
+  createdAt: { type: Date, required: true }
+});
+screeningAttemptSchema.index(
+  { userId: 1, instrumentId: 1, date: 1 },
+  { unique: true }
+);
+
+export const ScreeningAttemptModel = getModel(
+  'ScreeningAttempt',
+  screeningAttemptSchema
+);
+
+const journalRevisionSchema = new mongoose.Schema({
+  title: { type: String, required: true },
+  content: { type: String, required: true },
+  date: { type: String, required: true },
+  moodTag: { type: String, required: true },
+  category: { type: String, required: true },
+  aiReflection: { type: String },
+  savedAt: { type: String, required: true }
+}, { _id: false });
+
+const journalEntrySchema = new mongoose.Schema({
+  id: { type: String, required: true, unique: true },
+  userId: { type: String, required: true, index: true },
+  title: { type: String, required: true },
+  content: { type: String, required: true },
+  date: { type: String, required: true },
+  moodTag: { type: String, required: true },
+  category: { type: String, required: true },
+  aiReflection: { type: String },
+  revisions: { type: [journalRevisionSchema], default: [] },
+  createdAt: { type: String, required: true },
+  updatedAt: { type: String, required: true }
+});
+
+export const JournalEntryModel = getModel('JournalEntry', journalEntrySchema);
+
 // Ambient Soundscape Model
-// =====================================================
 
 const soundscapeSchema = new mongoose.Schema({
   id: { type: String, required: true, unique: true },
@@ -140,9 +265,7 @@ export const BUILT_IN_SOUND_TYPES = {
   whitenoise: 'whitenoise'
 };
 
-// =====================================================
 // About Team Member Model
-// =====================================================
 
 const aboutTeamMemberSchema = new mongoose.Schema({
   id: { type: String, required: true, unique: true },
@@ -184,9 +307,7 @@ export const AboutTeamMemberModel = getModel(
   aboutTeamMemberSchema
 );
 
-// =====================================================
 // About Team Configuration
-// =====================================================
 
 export const DEFAULT_ABOUT_TEAM_MEMBER_IDS = [
   'member-1',
@@ -204,9 +325,7 @@ export const AboutTeamConfigModel = getModel(
   aboutTeamConfigSchema
 );
 
-// =====================================================
 // Crisis Helpline Configuration
-// =====================================================
 
 const crisisHelplineSchema = new mongoose.Schema(
   {
@@ -232,9 +351,7 @@ export const CrisisHelplineConfigModel =
     crisisHelplineConfigSchema
   );
 
-// =====================================================
 // Donation Settings
-// =====================================================
 
 export const DEFAULT_DONATION_SETTINGS = {
   bkashNumber: '01795398332',
@@ -271,6 +388,28 @@ export const DonationSettingsModel = getModel(
   'DonationSettings',
   donationSettingsSchema
 );
+
+// Global website color palette
+
+export const DEFAULT_SITE_THEME = {
+  presetId: 'mindful-garden',
+  primaryColor: '#059669',
+  secondaryColor: '#0f766e',
+  accentColor: '#0e7490',
+  surfaceColor: '#f2f8f5'
+};
+
+const siteThemeSchema = new mongoose.Schema({
+  id: { type: String, required: true, unique: true },
+  presetId: { type: String, required: true, default: DEFAULT_SITE_THEME.presetId },
+  primaryColor: { type: String, required: true, default: DEFAULT_SITE_THEME.primaryColor },
+  secondaryColor: { type: String, required: true, default: DEFAULT_SITE_THEME.secondaryColor },
+  accentColor: { type: String, required: true, default: DEFAULT_SITE_THEME.accentColor },
+  surfaceColor: { type: String, required: true, default: DEFAULT_SITE_THEME.surfaceColor },
+  updatedAt: { type: Date, default: Date.now }
+});
+
+export const SiteThemeModel = getModel('SiteTheme', siteThemeSchema);
 
 // AI Provider Key Configuration
 
@@ -316,9 +455,7 @@ export const AIProviderKeyConfigModel =
     aiProviderKeyConfigSchema
   );
 
-// =====================================================
 // About Team Helper
-// =====================================================
 
 export async function getAboutTeamMemberIds() {
   const config = await AboutTeamConfigModel.findOneAndUpdate(
@@ -334,9 +471,7 @@ export async function getAboutTeamMemberIds() {
   return config?.memberIds || DEFAULT_ABOUT_TEAM_MEMBER_IDS;
 }
 
-// =====================================================
 // Crisis Helpline Helper
-// =====================================================
 
 export async function loadCrisisHelplines() {
   const config = await CrisisHelplineConfigModel.findOneAndUpdate(
@@ -352,9 +487,7 @@ export async function loadCrisisHelplines() {
   return config?.helplines || [];
 }
 
-// =====================================================
 // Donation Settings Helper
-// =====================================================
 
 export async function loadDonationSettings() {
   const settings = await DonationSettingsModel.findOneAndUpdate(
@@ -377,9 +510,15 @@ export async function loadDonationSettings() {
   };
 }
 
-// =====================================================
+export async function loadSiteTheme() {
+  const theme = await SiteThemeModel.findOne({ id: 'site-theme' }).lean();
+  if (!theme) return { ...DEFAULT_SITE_THEME };
+
+  const { id, _id, __v, updatedAt, ...publicTheme } = theme;
+  return publicTheme;
+}
+
 // In-memory Fallback and Seed Accounts
-// =====================================================
 
 export const memoryUsers = [
   {
@@ -410,9 +549,7 @@ export const memoryUsers = [
   }
 ];
 
-// =====================================================
 // Seed Initial Users into MongoDB
-// =====================================================
 
 async function seedDefaultUsers() {
   if (!isMongoConnected) return;
@@ -420,33 +557,29 @@ async function seedDefaultUsers() {
   try {
     for (const user of memoryUsers) {
       if (user.email === ADMIN_EMAIL) {
-        await UserModel.updateOne(
-          { email: ADMIN_EMAIL },
-          {
-            $set: {
-              id: user.id,
-              name: user.name,
-              password: user.password,
-              phone: user.phone,
-              ageBand: user.ageBand,
-              preferredLanguage: user.preferredLanguage,
-              theme: user.theme,
-              role: 'super_admin',
-              streakDays: user.streakDays
-            },
-            $setOnInsert: {
-              createdAt: user.createdAt
-            }
-          },
-          { upsert: true }
-        );
+        const existingAdmin = await UserModel.findOne({ email: ADMIN_EMAIL }).select('_id').lean();
+        if (!existingAdmin) {
+          await UserModel.create({
+            ...user,
+            password: await hashPassword(ADMIN_PASSWORD),
+            role: 'super_admin'
+          });
+        } else {
+          await UserModel.updateOne(
+            { email: ADMIN_EMAIL },
+            { $set: { role: 'super_admin' } }
+          );
+        }
       } else {
         const existing = await UserModel.findOne({
           email: user.email.toLowerCase()
         });
 
         if (!existing) {
-          await UserModel.create(user);
+          await UserModel.create({
+            ...user,
+            password: await hashPassword(user.password)
+          });
         }
       }
     }
@@ -462,9 +595,7 @@ async function seedDefaultUsers() {
   }
 }
 
-// =====================================================
 // MongoDB Connection
-// =====================================================
 
 /* if (MONGODB_URI) {
   mongoose

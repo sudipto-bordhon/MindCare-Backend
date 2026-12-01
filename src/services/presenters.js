@@ -1,5 +1,9 @@
 export function safeUser(user) {
-  const { password: _password, ...withoutPassword } = user;
+  const {
+    password: _password,
+    recoveryQuestions: _recoveryQuestions,
+    ...withoutPassword
+  } = user;
   return withoutPassword;
 }
 

@@ -2,14 +2,23 @@
 import { Router } from 'express';
 import { requireAdmin } from '../middleware/adminAuth.js';
 import * as controller from '../controllers/adminController.js';
+import * as contentController from '../controllers/contentController.js';
 
 const router = Router();
 
- router.use(requireAdmin); 
+ router.use(requireAdmin);
+ router.use(contentController.recordAdminMutation);
 
+ router.get('/content', contentController.getAdminContent);
+ router.patch('/content', contentController.patchAdminContent);
+ router.get('/audit-log', contentController.getAdminAuditLog);
+ router.get('/chats', controller.getAdminChatUsers);
+ router.get('/chats/:userId', controller.getAdminChatHistory);
 router.get('/users', controller.getAdminUsers);
+router.get('/user-activity', controller.getAdminUserActivity);
 router.patch('/users/:id', controller.patchAdminUsersById);
 router.delete('/users/:id', controller.deleteAdminUsersById);
+router.delete('/journal/:id', controller.deleteAdminJournalEntry);
 
 router.get('/ai-keys', controller.getAdminAIKeys);
 router.post('/ai-keys', controller.postAdminAIKeys);
@@ -33,6 +42,8 @@ router.put('/crisis-helplines', controller.putAdminCrisisHelplines);
 
 router.get('/donation-settings', controller.getAdminDonationSettings);
 router.put('/donation-settings', controller.putAdminDonationSettings);
+router.get('/site-theme', controller.getAdminSiteTheme);
+router.put('/site-theme', controller.putAdminSiteTheme);
 
 router.get('/about-team', controller.getAdminAboutTeam);
 router.put('/about-team', controller.putAdminAboutTeam);

@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { AboutTeamConfigModel, AboutTeamMemberModel, BUILT_IN_SOUND_TYPES, CrisisHelplineConfigModel, DEFAULT_ABOUT_TEAM_MEMBER_IDS, DonationSettingsModel, SoundscapeModel, UserModel, getAboutTeamMemberIds, isMongoConnected, loadCrisisHelplines, loadDonationSettings, memoryUsers } from '../models/database.js';
+import { AboutTeamConfigModel, AboutTeamMemberModel, AdminAuditEventModel, BUILT_IN_SOUND_TYPES, ChatSessionModel, CheckInModel, CrisisHelplineConfigModel, DEFAULT_ABOUT_TEAM_MEMBER_IDS, DonationSettingsModel, JournalEntryModel, ScreeningAttemptModel, SiteThemeModel, SoundscapeModel, UserModel, getAboutTeamMemberIds, isMongoConnected, loadCrisisHelplines, loadDonationSettings, loadSiteTheme, memoryUsers } from '../models/database.js';
 import { parseCrisisHelplines } from '../../crisisHelplines.js';
 import { getPublicAboutTeamMember, getPublicSoundscape, safeUser } from '../services/presenters.js';
 import { deleteCloudinaryAsset, uploadCloudinaryAsset } from '../services/cloudinaryStorage.js';
@@ -43,6 +43,34 @@ function isValidAIKeyList(keys) {
     && keys.length >= 1
     && keys.length <= 10
     && keys.every(isValidAIKey);
+}
+
+const SITE_THEME_PRESET_IDS = new Set([
+  'mindful-garden',
+  'ocean-calm',
+  'lavender-balance',
+  'warm-sunrise',
+  'custom',
+]);
+
+function isValidThemeColor(value) {
+  return typeof value === 'string' && /^#[0-9a-f]{6}$/i.test(value);
+}
+
+function relativeLuminance(hexColor) {
+  const channels = [1, 3, 5].map(index => parseInt(hexColor.slice(index, index + 2), 16) / 255)
+    .map(channel => channel <= 0.04045 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4);
+  return channels[0] * 0.2126 + channels[1] * 0.7152 + channels[2] * 0.0722;
+}
+
+function isValidSiteTheme(theme) {
+  return Boolean(theme)
+    && SITE_THEME_PRESET_IDS.has(theme.presetId)
+    && isValidThemeColor(theme.primaryColor)
+    && isValidThemeColor(theme.secondaryColor)
+    && isValidThemeColor(theme.accentColor)
+    && isValidThemeColor(theme.surfaceColor)
+    && relativeLuminance(theme.surfaceColor) >= 0.8;
 }
 
 function uniqueCloudinaryAssets(assets) {
@@ -294,7 +322,19 @@ export const deleteAdminAIKey = async (req, res) => {
 export const getAdminUsers = async (req, res) => {
   try {
     const databaseUsers = isMongoConnected
-      ? await UserModel.find({}, { password: 0, _id: 0 }).sort({ createdAt: -1 }).lean()
+      ? await UserModel.find({}, {
+        id: 1,
+        name: 1,
+        email: 1,
+        phone: 1,
+        ageBand: 1,
+        preferredLanguage: 1,
+        theme: 1,
+        role: 1,
+        streakDays: 1,
+        createdAt: 1,
+        _id: 0
+      }).sort({ createdAt: -1 }).lean()
       : [];
     const usersByEmail = new Map();
     for (const user of databaseUsers) {
@@ -314,6 +354,152 @@ export const getAdminUsers = async (req, res) => {
   }
 };
 
+export const getAdminUserActivity = async (_req, res) => {
+  if (!isMongoConnected) {
+    return res.status(503).json({ error: 'MongoDB wellness records are unavailable.' });
+  }
+
+  try {
+    const [checkIns, screenings, journalEntries] = await Promise.all([
+      CheckInModel.find({}, { _id: 0, __v: 0 }).sort({ date: -1 }).lean(),
+      ScreeningAttemptModel.find({}, { _id: 0, __v: 0 }).sort({ date: -1 }).lean(),
+      JournalEntryModel.find({}, { _id: 0, __v: 0 }).sort({ createdAt: -1 }).lean()
+    ]);
+    return res.json({ checkIns, screenings, journalEntries });
+  } catch (error) {
+    console.error('Admin user activity load error:', error);
+    return res.status(503).json({ error: 'User wellness records could not be loaded.' });
+  }
+};
+
+async function recordAdminChatRead(req, action, targetId = '') {
+  const identity = req.adminIdentity;
+  await AdminAuditEventModel.create({
+    id: randomUUID(),
+    actorId: identity.userId,
+    actorRole: identity.role,
+    action,
+    resourceType: 'chat-history',
+    targetId,
+    timestamp: new Date()
+  });
+}
+
+export const getAdminChatUsers = async (req, res) => {
+  if (!isMongoConnected) {
+    return res.status(503).json({ error: 'MongoDB chat history is unavailable.' });
+  }
+  const page = Number(req.query.page ?? 1);
+  if (!Number.isSafeInteger(page) || page < 1 || page > 100000) {
+    return res.status(400).json({ error: 'A valid page number is required.' });
+  }
+
+  try {
+    await recordAdminChatRead(req, 'LIST chat history users', `page:${page}`);
+    const [result] = await ChatSessionModel.aggregate([
+      {
+        $group: {
+          _id: '$userId',
+          sessionCount: { $sum: 1 },
+          latestUpdatedAt: { $max: '$updatedAt' }
+        }
+      },
+      { $sort: { latestUpdatedAt: -1, _id: 1 } },
+      {
+        $facet: {
+          metadata: [{ $count: 'total' }],
+          users: [{ $skip: (page - 1) * 20 }, { $limit: 20 }]
+        }
+      }
+    ]);
+    const chatUsers = result?.users || [];
+    const accounts = await UserModel.find(
+      { id: { $in: chatUsers.map(user => user._id) } },
+      { id: 1, name: 1, email: 1, _id: 0 }
+    ).lean();
+    const accountsById = new Map(accounts.map(account => [account.id, account]));
+    const users = chatUsers.map(chatUser => {
+      const account = accountsById.get(chatUser._id);
+      return {
+        userId: chatUser._id,
+        name: account?.name || 'Unknown account',
+        email: account?.email || '',
+        sessionCount: chatUser.sessionCount,
+        latestUpdatedAt: chatUser.latestUpdatedAt
+      };
+    });
+    return res.json({
+      users,
+      page,
+      pageSize: 20,
+      total: result?.metadata?.[0]?.total || 0
+    });
+  } catch (error) {
+    console.error('Admin chat user listing error:', error);
+    return res.status(503).json({ error: 'Chat history users could not be loaded.' });
+  }
+};
+
+export const getAdminChatHistory = async (req, res) => {
+  if (!isMongoConnected) {
+    return res.status(503).json({ error: 'MongoDB chat history is unavailable.' });
+  }
+  const userId = req.params.userId;
+  const page = Number(req.query.page ?? 1);
+  if (!userId || userId.length > 120 || !Number.isSafeInteger(page) || page < 1 || page > 100000) {
+    return res.status(400).json({ error: 'A valid user and page number are required.' });
+  }
+
+  try {
+    await recordAdminChatRead(req, 'READ chat history', userId);
+    const user = await UserModel.findOne(
+      { id: userId },
+      { id: 1, name: 1, email: 1, _id: 0 }
+    ).lean();
+    if (!user) return res.status(404).json({ error: 'User not found.' });
+
+    const pageSize = 5;
+    const [total, sessions] = await Promise.all([
+      ChatSessionModel.countDocuments({ userId }),
+      ChatSessionModel.find(
+        { userId },
+        { id: 1, title: 1, updatedAt: 1, messages: 1, _id: 0 }
+      )
+        .sort({ updatedAt: -1, id: 1 })
+        .skip((page - 1) * pageSize)
+        .limit(pageSize)
+        .lean()
+    ]);
+    return res.json({
+      user,
+      sessions: sessions.map(session => ({
+        ...session,
+        messages: (session.messages || []).filter(message => message.role !== 'system')
+      })),
+      page,
+      pageSize,
+      total
+    });
+  } catch (error) {
+    console.error('Admin chat history load error:', error);
+    return res.status(503).json({ error: 'Chat history could not be loaded.' });
+  }
+};
+
+export const deleteAdminJournalEntry = async (req, res) => {
+  if (!isMongoConnected) {
+    return res.status(503).json({ error: 'MongoDB journal storage is unavailable.' });
+  }
+  try {
+    const deleted = await JournalEntryModel.findOneAndDelete({ id: req.params.id });
+    if (!deleted) return res.status(404).json({ error: 'Journal entry not found.' });
+    return res.json({ success: true });
+  } catch (error) {
+    console.error('Admin journal deletion error:', error);
+    return res.status(503).json({ error: 'Journal entry could not be deleted.' });
+  }
+};
+
 export const patchAdminUsersById = async (req, res) => {
   const { role } = req.body;
   if (!['user', 'counselor', 'admin', 'super_admin'].includes(role)) {
@@ -327,7 +513,22 @@ export const patchAdminUsersById = async (req, res) => {
       const updated = await UserModel.findOneAndUpdate(
         { id: req.params.id },
         { $set: { role } },
-        { returnDocument: 'after', projection: { password: 0, _id: 0 } }
+        {
+          returnDocument: 'after',
+          projection: {
+            id: 1,
+            name: 1,
+            email: 1,
+            phone: 1,
+            ageBand: 1,
+            preferredLanguage: 1,
+            theme: 1,
+            role: 1,
+            streakDays: 1,
+            createdAt: 1,
+            _id: 0
+          }
+        }
       ).lean();
       if (!updated) return res.status(404).json({ error: 'User not found.' });
       return res.json({ user: updated });
@@ -348,8 +549,15 @@ export const deleteAdminUsersById = async (req, res) => {
   }
   try {
     if (isMongoConnected) {
-      const deleted = await UserModel.findOneAndDelete({ id: req.params.id });
-      if (!deleted) return res.status(404).json({ error: 'User not found.' });
+      const exists = await UserModel.exists({ id: req.params.id });
+      if (!exists) return res.status(404).json({ error: 'User not found.' });
+      await Promise.all([
+        CheckInModel.deleteMany({ userId: req.params.id }),
+        ScreeningAttemptModel.deleteMany({ userId: req.params.id }),
+        JournalEntryModel.deleteMany({ userId: req.params.id }),
+        ChatSessionModel.deleteMany({ userId: req.params.id })
+      ]);
+      await UserModel.deleteOne({ id: req.params.id });
     } else {
       const index = memoryUsers.findIndex(item => item.id === req.params.id);
       if (index < 0) return res.status(404).json({ error: 'User not found.' });
@@ -472,6 +680,65 @@ export const putAdminDonationSettings = async (req, res) => {
   } catch (error) {
     console.error('Admin donation settings save error:', error);
     return res.status(503).json({ error: 'Donation settings could not be saved. Please try again later.' });
+  }
+};
+
+export const getAdminSiteTheme = async (_req, res) => {
+  if (!isMongoConnected) {
+    return res.status(503).json({ error: 'Site theme storage is unavailable.' });
+  }
+
+  try {
+    return res.json({ theme: await loadSiteTheme() });
+  } catch (error) {
+    console.error('Admin site theme load error:', error);
+    return res.status(503).json({ error: 'Site theme settings are temporarily unavailable.' });
+  }
+};
+
+export const putAdminSiteTheme = async (req, res) => {
+  if (!isMongoConnected) {
+    return res.status(503).json({ error: 'Site theme storage is unavailable.' });
+  }
+
+  const theme = {
+    presetId: req.body?.presetId,
+    primaryColor: req.body?.primaryColor,
+    secondaryColor: req.body?.secondaryColor,
+    accentColor: req.body?.accentColor,
+    surfaceColor: req.body?.surfaceColor,
+  };
+  if (!isValidSiteTheme(theme)) {
+    return res.status(400).json({
+      error: 'Choose a supported palette, provide valid hex colors, and keep the page surface light enough for readable text.',
+    });
+  }
+
+  try {
+    const saved = await SiteThemeModel.findOneAndUpdate(
+      { id: 'site-theme' },
+      { $set: { ...theme, updatedAt: new Date() } },
+      {
+        upsert: true,
+        returnDocument: 'after',
+        runValidators: true,
+        setDefaultsOnInsert: true,
+      },
+    ).lean();
+    if (!saved) throw new Error('Site theme was not returned after saving.');
+
+    return res.json({
+      theme: {
+        presetId: saved.presetId,
+        primaryColor: saved.primaryColor,
+        secondaryColor: saved.secondaryColor,
+        accentColor: saved.accentColor,
+        surfaceColor: saved.surfaceColor,
+      },
+    });
+  } catch (error) {
+    console.error('Admin site theme save error:', error);
+    return res.status(503).json({ error: 'Site theme could not be saved. Please try again later.' });
   }
 };
 

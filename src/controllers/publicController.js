@@ -2,11 +2,13 @@
 import {
   AboutTeamMemberModel,
   CrisisHelplineConfigModel,
+  DEFAULT_SITE_THEME,
   DEFAULT_DONATION_SETTINGS,
   SoundscapeModel,
   getAboutTeamMemberIds,
   isMongoConnected,
   loadCrisisHelplines,
+  loadSiteTheme,
   loadDonationSettings
 } from '../models/database.js';
 
@@ -112,6 +114,19 @@ export const getDonationSettings = async (_req, res) => {
     return res.status(503).json({
       error: 'Donation settings are temporarily unavailable.'
     });
+  }
+};
+
+export const getSiteTheme = async (_req, res) => {
+  if (!isMongoConnected) {
+    return res.json({ theme: DEFAULT_SITE_THEME });
+  }
+
+  try {
+    return res.json({ theme: await loadSiteTheme() });
+  } catch (error) {
+    console.error('Public site theme load error:', error);
+    return res.status(503).json({ error: 'Site theme is temporarily unavailable.' });
   }
 };
 

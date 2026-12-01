@@ -61,12 +61,14 @@ export function isAdminRequest(req) {
 }
 
 export function requireAdmin(req, res, next) {
-  if (!isAdminRequest(req)) {
+  const identity = getAdminIdentity(req);
+  if (!identity) {
     res.status(403).json({
       error: 'Admin authorization required.'
     });
     return;
   }
 
+  req.adminIdentity = identity;
   next();
 }
