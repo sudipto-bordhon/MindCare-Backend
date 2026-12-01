@@ -7,7 +7,7 @@ import {
   ScreeningAttemptModel,
   UserModel
 } from '../models/database.js';
-import { getDhakaDateTime } from '../utils/localDate.js';
+import { getDhakaCheckInDate, getDhakaDateTime } from '../utils/localDate.js';
 import { verifyPassword } from '../utils/passwordHash.js';
 
 const VALID_INSTRUMENTS = new Set(['phq9', 'gad7', 'burnout']);
@@ -377,16 +377,11 @@ export const putUserCheckIn = async (req, res) => {
   }
 
   const now = new Date();
-  const localTime = getDhakaDateTime(now);
-  if (localTime.hour < 10) {
-    return res.status(409).json({
-      error: 'A check-in can be submitted from 10:00 AM until midnight Bangladesh time.'
-    });
-  }
+  const checkInDate = getDhakaCheckInDate(now);
 
   try {
     const saved = await CheckInModel.findOneAndUpdate(
-      { userId: req.userIdentity.userId, date: localTime.date },
+      { userId: req.userIdentity.userId, date: checkInDate },
       {
         $set: {
           mood: checkIn.mood,

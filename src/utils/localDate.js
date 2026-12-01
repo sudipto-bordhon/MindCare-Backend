@@ -16,3 +16,12 @@ export function getDhakaDateTime(date = new Date()) {
     hour: Number(values.hour)
   };
 }
+
+export function getDhakaCheckInDate(date = new Date()) {
+  const { date: dhakaDate, hour } = getDhakaDateTime(date);
+  if (hour >= 10) return dhakaDate;
+
+  const previousDate = new Date(`${dhakaDate}T00:00:00.000Z`);
+  previousDate.setUTCDate(previousDate.getUTCDate() - 1);
+  return previousDate.toISOString().slice(0, 10);
+}
