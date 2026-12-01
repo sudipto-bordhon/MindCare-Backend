@@ -20,6 +20,7 @@ export async function connectDB() {
   // Reuse existing connection
   if (mongoose.connection.readyState === 1) {
     isMongoConnected = true;
+    await clearLegacyCustomAIProviderConfig();
     return mongoose.connection;
   }
 
@@ -27,6 +28,7 @@ export async function connectDB() {
   if (globalThis.mongooseConnectionPromise) {
     await globalThis.mongooseConnectionPromise;
     isMongoConnected = true;
+    await clearLegacyCustomAIProviderConfig();
     return mongoose.connection;
   }
 
@@ -49,6 +51,7 @@ export async function connectDB() {
     console.log('MongoDB Atlas connected successfully.yess');
 
     await seedDefaultUsers();
+    await clearLegacyCustomAIProviderConfig();
 
     return mongoose.connection;
 
@@ -424,29 +427,18 @@ const encryptedAIKeySchema = new mongoose.Schema(
   { _id: false }
 );
 
-const customAIProviderSchema = new mongoose.Schema(
-  {
-    id: { type: String, required: true },
-    name: { type: String, required: true },
-    keys: { type: [encryptedAIKeySchema], default: [] },
-    integration: { type: String, enum: ['openrouter'] },
-    model: { type: String },
-    enabledForAI: { type: Boolean, default: false },
-    preferredKeyId: { type: String }
-  },
-  { _id: false }
-);
-
 const aiProviderKeyConfigSchema =
   new mongoose.Schema({
     id: { type: String, required: true, unique: true },
     geminiKeys: { type: [encryptedAIKeySchema], default: [] },
     openaiKeys: { type: [encryptedAIKeySchema], default: [] },
+    groqKeys: { type: [encryptedAIKeySchema], default: [] },
     useGeminiEnvironmentKeys: { type: Boolean, default: true },
     useOpenAIEnvironmentKeys: { type: Boolean, default: true },
+    useGroqEnvironmentKeys: { type: Boolean, default: true },
     preferredGeminiKeyId: { type: String },
     preferredOpenAIKeyId: { type: String },
-    customProviders: { type: [customAIProviderSchema], default: [] }
+    preferredGroqKeyId: { type: String }
   });
 
 export const AIProviderKeyConfigModel =
@@ -454,6 +446,20 @@ export const AIProviderKeyConfigModel =
     'AIProviderKeyConfig',
     aiProviderKeyConfigSchema
   );
+
+let legacyCustomAIProviderConfigCleared = false;
+
+async function clearLegacyCustomAIProviderConfig() {
+  if (legacyCustomAIProviderConfigCleared) return;
+  const result = await AIProviderKeyConfigModel.collection.updateMany(
+    { customProviders: { $exists: true } },
+    { $unset: { customProviders: '' } }
+  );
+  if (result.modifiedCount > 0) {
+    console.info(`Removed legacy custom AI provider configuration from ${result.modifiedCount} record(s).`);
+  }
+  legacyCustomAIProviderConfigCleared = true;
+}
 
 // About Team Helper
 

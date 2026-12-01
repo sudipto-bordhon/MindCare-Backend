@@ -24,16 +24,6 @@ router.get('/ai-keys', controller.getAdminAIKeys);
 router.post('/ai-keys', controller.postAdminAIKeys);
 router.patch('/ai-keys', controller.patchAdminAIKeys);
 
-router.post('/ai-keys/custom', controller.postAdminCustomAIProvider);
-router.patch('/ai-keys/custom/:id', controller.patchAdminCustomAIProvider);
-router.delete('/ai-keys/custom/:id', controller.deleteAdminCustomAIProvider);
-
-router.post('/ai-keys/custom/:id/keys', controller.postAdminCustomAIProviderKeys);
-router.patch('/ai-keys/custom/:providerId/keys/:keyId', controller.patchAdminCustomAIProviderKey);
-router.delete('/ai-keys/custom/:providerId/keys/:keyId', controller.deleteAdminCustomAIProviderKey);
-
-router.patch('/ai-keys/custom/:providerId/preferred-key', controller.patchAdminCustomAIProviderPreferredKey);
-
 router.patch('/ai-keys/:provider/:id', controller.patchAdminAIKey);
 router.delete('/ai-keys/:provider/:id', controller.deleteAdminAIKey);
 

@@ -1,10 +1,8 @@
 import { GoogleGenAI, ThinkingLevel } from '@google/genai';
 import {
   getRuntimeAIKeys,
-  getRuntimeOpenRouterProviders,
   hasConfiguredAIProviderKeys,
   markAIKeyActive,
-  markOpenRouterKeyActive,
 } from './keyStore.js';
 
 export async function isAIAvailable() {
@@ -32,65 +30,6 @@ function isQuotaLimitError(error) {
     if (error.status === 429 || error.code === 429) return true;
   }
   return /429|quota|resource[_\s-]*exhausted|rate[_\s-]*limit/i.test(message);
-}
-
-async function requestOpenRouterCompletion({
-  systemInstruction,
-  messages,
-  temperature,
-  responseFormat,
-}) {
-  const providers = await getRuntimeOpenRouterProviders();
-  for (const provider of providers) {
-    const cooldownProviderId = `openrouter:${provider.id}`;
-    for (const key of provider.keys) {
-      if (isProviderKeyCoolingDown(cooldownProviderId, key.id)) continue;
-      const controller = new AbortController();
-      const timeoutId = setTimeout(() => controller.abort(), 8000);
-      try {
-        const response = await fetch('https://openrouter.ai/api/v1/chat/completions', {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            'Authorization': `Bearer ${key.value}`,
-          },
-          body: JSON.stringify({
-            model: provider.model,
-            messages: [{ role: 'system', content: systemInstruction }, ...messages],
-            temperature,
-            ...(responseFormat === 'json' ? { response_format: { type: 'json_object' } } : {}),
-          }),
-          signal: controller.signal,
-        });
-
-        if (response.ok) {
-          const data = await response.json();
-          const content = data.choices?.[0]?.message?.content;
-          if (typeof content === 'string' && content) {
-            providerKeyCooldowns.delete(providerKeyCooldownKey(cooldownProviderId, key.id));
-            markOpenRouterKeyActive(provider.id, key.id);
-            return { text: content, source: `openrouter:${provider.model}` };
-          }
-          console.warn(`OpenRouter model ${provider.model} returned an empty completion.`);
-        } else {
-          const errorBody = await response.json().catch(() => ({}));
-          const errorMessage = errorBody?.error?.message || response.statusText;
-          const quotaLimit = response.status === 429 || /quota|rate.?limit/i.test(String(errorMessage));
-          providerKeyCooldowns.set(
-            providerKeyCooldownKey(cooldownProviderId, key.id),
-            Date.now() + (quotaLimit || response.status === 401 ? 15 * 60 * 1000 : 30 * 1000),
-          );
-          console.warn(`OpenRouter request returned status ${response.status}; trying the next key/provider.`);
-        }
-      } catch (error) {
-        providerKeyCooldowns.set(providerKeyCooldownKey(cooldownProviderId, key.id), Date.now() + 30 * 1000);
-        console.warn('OpenRouter request failed; trying the next key/provider:', error instanceof Error ? error.message : 'Unknown error');
-      } finally {
-        clearTimeout(timeoutId);
-      }
-    }
-  }
-  return null;
 }
 
 async function requestOpenAICompletion({
@@ -142,6 +81,63 @@ async function requestOpenAICompletion({
     } catch (error) {
       providerKeyCooldowns.set(providerKeyCooldownKey('openai', key.id), Date.now() + 30 * 1000);
       console.warn('OpenAI request failed; trying the next key:', error instanceof Error ? error.message : 'Unknown error');
+    } finally {
+      clearTimeout(timeoutId);
+    }
+  }
+  return null;
+}
+
+async function requestGroqCompletion({
+  systemInstruction,
+  messages,
+  temperature,
+  responseFormat,
+}) {
+  const keys = await getRuntimeAIKeys('groq');
+  const model = process.env.GROQ_MODEL?.trim() || 'openai/gpt-oss-20b';
+  for (const key of keys) {
+    if (isProviderKeyCoolingDown('groq', key.id)) continue;
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), 8000);
+    try {
+      const response = await fetch('https://api.groq.com/openai/v1/chat/completions', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'Authorization': `Bearer ${key.value}`,
+        },
+        body: JSON.stringify({
+          model,
+          messages: [{ role: 'system', content: systemInstruction }, ...messages],
+          temperature,
+          ...(responseFormat === 'json' ? { response_format: { type: 'json_object' } } : {}),
+        }),
+        signal: controller.signal,
+      });
+
+      if (response.ok) {
+        const data = await response.json();
+        const content = data.choices?.[0]?.message?.content;
+        if (typeof content === 'string' && content) {
+          providerKeyCooldowns.delete(providerKeyCooldownKey('groq', key.id));
+          markAIKeyActive('groq', key.id);
+          return { text: content, source: `groq-${model}` };
+        }
+        console.warn('Groq API returned an empty completion; trying the next key.');
+      } else {
+        const errorBody = await response.json().catch(() => ({}));
+        const errorMessage = errorBody?.error?.message || response.statusText;
+        const quotaLimit = response.status === 429 || /quota|rate.?limit/i.test(String(errorMessage));
+        const cooldownMs = quotaLimit || response.status === 401
+          ? 15 * 60 * 1000
+          : 30 * 1000;
+        providerKeyCooldowns.set(providerKeyCooldownKey('groq', key.id), Date.now() + cooldownMs);
+        console.warn(`Groq API returned status ${response.status}; trying the next key.`, errorMessage);
+      }
+    } catch (error) {
+      providerKeyCooldowns.set(providerKeyCooldownKey('groq', key.id), Date.now() + 30 * 1000);
+      console.warn('Groq request failed; trying the next key:', error instanceof Error ? error.message : 'Unknown error');
     } finally {
       clearTimeout(timeoutId);
     }
@@ -286,19 +282,7 @@ export async function requestAICompletion({
   // Extract last user message for fallback matching
   const lastUserMsg = [...messages].reverse().find(m => m.role === 'user')?.content || '';
 
-  try {
-    const openRouterResult = await requestOpenRouterCompletion({
-      systemInstruction,
-      messages,
-      temperature,
-      responseFormat,
-    });
-    if (openRouterResult) return openRouterResult;
-  } catch (error) {
-    console.error('Unable to load OpenRouter provider keys:', error);
-  }
-
-  // OpenAI keys are followed by Gemini keys as provider fallbacks.
+  // Try every configured key for each provider before falling through to the next provider.
   try {
     const openAIResult = await requestOpenAICompletion({
       systemInstruction,
@@ -309,6 +293,18 @@ export async function requestAICompletion({
     if (openAIResult) return openAIResult;
   } catch (error) {
     console.error('Unable to load OpenAI provider keys:', error);
+  }
+
+  try {
+    const groqResult = await requestGroqCompletion({
+      systemInstruction,
+      messages,
+      temperature,
+      responseFormat,
+    });
+    if (groqResult) return groqResult;
+  } catch (error) {
+    console.error('Unable to load Groq provider keys:', error);
   }
 
   try {

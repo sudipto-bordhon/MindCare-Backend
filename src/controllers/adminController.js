@@ -6,19 +6,12 @@ import { deleteCloudinaryAsset, uploadCloudinaryAsset } from '../services/cloudi
 import { normalizeSocialLinks } from '../utils/socialLinks.js';
 import { getAdminIdentity } from '../middleware/adminAuth.js';
 import {
-  addCustomAIProvider,
-  addCustomAIProviderKeys,
   addAdminAIKeys,
-  deleteCustomAIProvider,
-  deleteCustomAIProviderKey,
   getAdminAIKeySettings,
-  setPreferredCustomAIKey,
-  replaceCustomAIProviderKey,
   removeAdminAIKey,
   replaceAdminAIKey,
   setPreferredAIKey,
   setUseEnvironmentAIKeys,
-  updateCustomAIProviderSettings,
 } from '../ai/keyStore.js';
 
 function getAIKeyMutationError(error) {
@@ -28,7 +21,7 @@ function getAIKeyMutationError(error) {
 }
 
 function isAIProvider(value) {
-  return value === 'gemini' || value === 'openai';
+  return value === 'gemini' || value === 'openai' || value === 'groq';
 }
 
 function isValidAIKey(value) {
@@ -38,10 +31,10 @@ function isValidAIKey(value) {
     && !/\s/.test(value.trim());
 }
 
-function isValidAIKeyList(keys) {
+function isValidAIKeyList(keys, maxKeys = 10) {
   return Array.isArray(keys)
     && keys.length >= 1
-    && keys.length <= 10
+    && keys.length <= maxKeys
     && keys.every(isValidAIKey);
 }
 
@@ -119,8 +112,9 @@ export const getAdminAIKeys = async (_req, res) => {
 
 export const postAdminAIKeys = async (req, res) => {
   const { provider, keys } = req.body || {};
-  if (!isAIProvider(provider) || !isValidAIKeyList(keys)) {
-    return res.status(400).json({ error: 'Choose a provider and enter 1 to 10 valid API keys.' });
+  const maxKeys = provider === 'groq' ? 30 : 10;
+  if (!isAIProvider(provider) || !isValidAIKeyList(keys, maxKeys)) {
+    return res.status(400).json({ error: `Choose a provider and enter 1 to ${maxKeys} valid API keys.` });
   }
   try {
     await addAdminAIKeys(provider, keys.map(key => key.trim()));
@@ -165,140 +159,6 @@ export const patchAdminAIKey = async (req, res) => {
     return res.json({ providers: await getAdminAIKeySettings() });
   } catch (error) {
     console.error('Admin AI key replacement error:', error);
-    const result = getAIKeyMutationError(error);
-    return res.status(result.status).json({ error: result.message });
-  }
-};
-
-export const postAdminCustomAIProvider = async (req, res) => {
-  const { name, keys, model, enabledForAI } = req.body || {};
-  const providerName = typeof name === 'string' ? name.trim() : '';
-  if (providerName.length < 2 || providerName.length > 60 || !isValidAIKeyList(keys)) {
-    return res.status(400).json({ error: 'Enter a provider name (2 to 60 characters) and 1 to 10 valid API keys.' });
-  }
-  if (enabledForAI !== undefined && typeof enabledForAI !== 'boolean') {
-    return res.status(400).json({ error: 'Choose whether to use this provider with the chatbot.' });
-  }
-  const useOpenRouter = enabledForAI === true;
-  const modelId = typeof model === 'string' ? model.trim() : '';
-  if (useOpenRouter && (!modelId || modelId.length > 120 || /\s/.test(modelId))) {
-    return res.status(400).json({ error: 'Enter a valid OpenRouter model ID before enabling chatbot use.' });
-  }
-  if (['gemini', 'google gemini', 'openai'].includes(providerName.toLocaleLowerCase())) {
-    return res.status(400).json({ error: 'Use the built-in provider settings for Gemini and OpenAI.' });
-  }
-  try {
-    await addCustomAIProvider(providerName, keys.map(key => key.trim()), modelId, useOpenRouter);
-    return res.status(201).json({ providers: await getAdminAIKeySettings() });
-  } catch (error) {
-    console.error('Admin custom AI provider creation error:', error);
-    const result = getAIKeyMutationError(error);
-    return res.status(result.status).json({ error: result.message });
-  }
-};
-
-export const patchAdminCustomAIProvider = async (req, res) => {
-  const { name, model, enabledForAI } = req.body || {};
-  const settings = {};
-  if (name !== undefined) {
-    const providerName = typeof name === 'string' ? name.trim() : '';
-    if (providerName.length < 2 || providerName.length > 60) {
-      return res.status(400).json({ error: 'Enter a provider name between 2 and 60 characters.' });
-    }
-    if (['gemini', 'google gemini', 'openai'].includes(providerName.toLocaleLowerCase())) {
-      return res.status(400).json({ error: 'Use the built-in provider settings for Gemini and OpenAI.' });
-    }
-    settings.name = providerName;
-  }
-  if (model !== undefined) {
-    if (typeof model !== 'string' || model.trim().length > 120 || /\s/.test(model.trim())) {
-      return res.status(400).json({ error: 'Enter a valid OpenRouter model ID.' });
-    }
-    settings.model = model.trim();
-  }
-  if (enabledForAI !== undefined) {
-    if (typeof enabledForAI !== 'boolean') {
-      return res.status(400).json({ error: 'Choose whether to use this provider with the chatbot.' });
-    }
-    settings.enabledForAI = enabledForAI;
-  }
-  if (Object.keys(settings).length === 0) {
-    return res.status(400).json({ error: 'Update the provider name, model, or chatbot setting.' });
-  }
-  try {
-    const updated = await updateCustomAIProviderSettings(req.params.id, settings);
-    if (!updated) return res.status(404).json({ error: 'Custom AI provider not found.' });
-    return res.json({ providers: await getAdminAIKeySettings() });
-  } catch (error) {
-    console.error('Admin custom AI provider update error:', error);
-    const result = getAIKeyMutationError(error);
-    return res.status(result.status).json({ error: result.message });
-  }
-};
-
-export const patchAdminCustomAIProviderPreferredKey = async (req, res) => {
-  const keyId = typeof req.body?.keyId === 'string' ? req.body.keyId : '';
-  if (!keyId) return res.status(400).json({ error: 'Choose a key to prefer.' });
-  try {
-    const updated = await setPreferredCustomAIKey(req.params.providerId, keyId);
-    if (!updated) return res.status(404).json({ error: 'Custom AI provider key not found.' });
-    return res.json({ providers: await getAdminAIKeySettings() });
-  } catch (error) {
-    console.error('Admin custom AI provider key preference error:', error);
-    const result = getAIKeyMutationError(error);
-    return res.status(result.status).json({ error: result.message });
-  }
-};
-
-export const deleteAdminCustomAIProvider = async (req, res) => {
-  try {
-    const removed = await deleteCustomAIProvider(req.params.id);
-    if (!removed) return res.status(404).json({ error: 'Custom AI provider not found.' });
-    return res.json({ providers: await getAdminAIKeySettings() });
-  } catch (error) {
-    console.error('Admin custom AI provider deletion error:', error);
-    const result = getAIKeyMutationError(error);
-    return res.status(result.status).json({ error: result.message });
-  }
-};
-
-export const postAdminCustomAIProviderKeys = async (req, res) => {
-  const { keys } = req.body || {};
-  if (!isValidAIKeyList(keys)) {
-    return res.status(400).json({ error: 'Enter 1 to 10 valid API keys.' });
-  }
-  try {
-    const updated = await addCustomAIProviderKeys(req.params.id, keys.map(key => key.trim()));
-    if (!updated) return res.status(404).json({ error: 'Custom AI provider not found.' });
-    return res.json({ providers: await getAdminAIKeySettings() });
-  } catch (error) {
-    console.error('Admin custom AI provider key save error:', error);
-    const result = getAIKeyMutationError(error);
-    return res.status(result.status).json({ error: result.message });
-  }
-};
-
-export const patchAdminCustomAIProviderKey = async (req, res) => {
-  const { key } = req.body || {};
-  if (!isValidAIKey(key)) return res.status(400).json({ error: 'Enter a valid replacement API key.' });
-  try {
-    const updated = await replaceCustomAIProviderKey(req.params.providerId, req.params.keyId, key.trim());
-    if (!updated) return res.status(404).json({ error: 'Custom AI provider key not found.' });
-    return res.json({ providers: await getAdminAIKeySettings() });
-  } catch (error) {
-    console.error('Admin custom AI provider key replacement error:', error);
-    const result = getAIKeyMutationError(error);
-    return res.status(result.status).json({ error: result.message });
-  }
-};
-
-export const deleteAdminCustomAIProviderKey = async (req, res) => {
-  try {
-    const removed = await deleteCustomAIProviderKey(req.params.providerId, req.params.keyId);
-    if (!removed) return res.status(404).json({ error: 'Custom AI provider key not found.' });
-    return res.json({ providers: await getAdminAIKeySettings() });
-  } catch (error) {
-    console.error('Admin custom AI provider key deletion error:', error);
     const result = getAIKeyMutationError(error);
     return res.status(result.status).json({ error: result.message });
   }
