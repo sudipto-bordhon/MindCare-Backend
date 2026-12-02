@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { AboutTeamConfigModel, AboutTeamMemberModel, AdminAuditEventModel, BUILT_IN_SOUND_TYPES, ChatSessionModel, CheckInModel, CrisisHelplineConfigModel, DEFAULT_ABOUT_TEAM_MEMBER_IDS, DonationSettingsModel, JournalEntryModel, ScreeningAttemptModel, SiteThemeModel, SoundscapeModel, UserModel, getAboutTeamMemberIds, isMongoConnected, loadCrisisHelplines, loadDonationSettings, loadSiteTheme, memoryUsers } from '../models/database.js';
+import { AboutTeamConfigModel, AboutTeamMemberModel, AdminAuditEventModel, BUILT_IN_SOUND_TYPES, ChatSessionModel, CheckInModel, CrisisHelplineConfigModel, DEFAULT_ABOUT_TEAM_MEMBER_IDS, DonationSettingsModel, JournalEntryModel, ScreeningAttemptModel, SiteThemeModel, SoundscapeModel, SupportChatMessageModel, UserModel, getAboutTeamMemberIds, isMongoConnected, loadCrisisHelplines, loadDonationSettings, loadSiteTheme, memoryUsers } from '../models/database.js';
 import { parseCrisisHelplines } from '../../crisisHelplines.js';
 import { getPublicAboutTeamMember, getPublicSoundscape, safeUser } from '../services/presenters.js';
 import { deleteCloudinaryAsset, uploadCloudinaryAsset } from '../services/cloudinaryStorage.js';
@@ -415,7 +415,8 @@ export const deleteAdminUsersById = async (req, res) => {
         CheckInModel.deleteMany({ userId: req.params.id }),
         ScreeningAttemptModel.deleteMany({ userId: req.params.id }),
         JournalEntryModel.deleteMany({ userId: req.params.id }),
-        ChatSessionModel.deleteMany({ userId: req.params.id })
+        ChatSessionModel.deleteMany({ userId: req.params.id }),
+        SupportChatMessageModel.deleteMany({ userId: req.params.id })
       ]);
       await UserModel.deleteOne({ id: req.params.id });
     } else {

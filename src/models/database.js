@@ -130,6 +130,34 @@ chatSessionSchema.index({ userId: 1, updatedAt: -1, id: 1 });
 
 export const ChatSessionModel = getModel('ChatSession', chatSessionSchema);
 
+const supportChatMessageEditSchema = new mongoose.Schema({
+  content: { type: String, required: true, maxlength: 4000 },
+  editedAt: { type: Date, required: true },
+  editorId: { type: String, required: true },
+  editorName: { type: String, required: true, maxlength: 120 }
+}, { _id: false });
+
+const supportChatMessageSchema = new mongoose.Schema({
+  id: { type: String, required: true, unique: true },
+  userId: { type: String, required: true },
+  senderId: { type: String, required: true },
+  senderRole: { type: String, enum: ['user', 'admin', 'super_admin'], required: true },
+  senderName: { type: String, required: true, maxlength: 120 },
+  content: { type: String, required: true, maxlength: 4000 },
+  createdAt: { type: Date, required: true, default: Date.now },
+  updatedAt: { type: Date },
+  readByUserAt: { type: Date },
+  readByAdminAt: { type: Date },
+  edits: { type: [supportChatMessageEditSchema], default: [] }
+});
+supportChatMessageSchema.index({ userId: 1, createdAt: 1, id: 1 });
+supportChatMessageSchema.index({ createdAt: -1, id: -1 });
+
+export const SupportChatMessageModel = getModel(
+  'SupportChatMessage',
+  supportChatMessageSchema
+);
+
 const adminContentConfigSchema = new mongoose.Schema({
   id: { type: String, required: true, unique: true },
   knowledgeCards: { type: [mongoose.Schema.Types.Mixed], default: [] },

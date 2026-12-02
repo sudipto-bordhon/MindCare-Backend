@@ -5,6 +5,7 @@ import {
   isMongoConnected,
   JournalEntryModel,
   ScreeningAttemptModel,
+  SupportChatMessageModel,
   UserModel
 } from '../models/database.js';
 import { getDhakaCheckInDate, getDhakaDateTime } from '../utils/localDate.js';
@@ -359,7 +360,8 @@ export const deleteUserAccount = async (req, res) => {
       CheckInModel.deleteMany({ userId }),
       ScreeningAttemptModel.deleteMany({ userId }),
       JournalEntryModel.deleteMany({ userId }),
-      ChatSessionModel.deleteMany({ userId })
+      ChatSessionModel.deleteMany({ userId }),
+      SupportChatMessageModel.deleteMany({ userId })
     ]);
     await UserModel.deleteOne({ id: userId });
     return res.json({ success: true });
